@@ -65,7 +65,8 @@ static BOOL nvWriteAll(int fd, const void *bytes, size_t length) {
 static BOOL nvWantedSection(const char *segment, const char *section) {
     if (strcmp(segment, "__TEXT") == 0) {
         static const char *textWanted[] = {
-            "__cstring", "__objc_methname", "__objc_classname", "__objc_ivarname"
+            "__const", "__cstring", "__objc_methname", "__objc_classname",
+            "__objc_ivarname", "__objc_methtype"
         };
         for (size_t i = 0; i < sizeof(textWanted) / sizeof(textWanted[0]); ++i)
             if (strcmp(section, textWanted[i]) == 0) return YES;
@@ -74,7 +75,8 @@ static BOOL nvWantedSection(const char *segment, const char *section) {
     if (strcmp(segment, "__DATA") != 0 && strcmp(segment, "__DATA_CONST") != 0)
         return NO;
     static const char *wanted[] = {
-        "__const", "__objc_classlist", "__objc_nlclslist",
+        "__const", "__cfstring", "__got", "__la_symbol_ptr", "__mod_init_func",
+        "__data", "__objc_classlist", "__objc_nlclslist",
         "__objc_catlist", "__objc_nlcatlist", "__objc_protolist",
         "__objc_protorefs", "__objc_const", "__objc_selrefs",
         "__objc_classrefs", "__objc_superrefs", "__objc_ivar",
@@ -173,33 +175,6 @@ static void nvDumpMetadata(void) {
                     memcpy(secName, sections[s].sectname, 16);
                     uint64_t size = sections[s].size;
 
-                    // Export only two narrowly scoped __data windows around
-                    // the My Navitel callback/class vtable candidates found
-                    // in the verified 9.10.1715 __TEXT disassembly. Do not
-                    // export the full writable __data section.
-                    if (strcmp(segName, "__DATA") == 0 && strcmp(secName, "__data") == 0) {
-                        const uint64_t targets[] = {0x101180388ULL, 0x1011808c8ULL};
-                        const char *names[] = {"__data_cb_vtable", "__data_mkt_vtbl"};
-                        for (size_t k = 0; k < 2; ++k) {
-                            const uint64_t sliceSize = 0x200;
-                            const uint64_t sliceStart = targets[k] - 0x20;
-                            if (sliceStart < sections[s].addr ||
-                                sliceStart + sliceSize > sections[s].addr + sections[s].size ||
-                                count >= 64 || total + sliceSize > 12ULL * 1024ULL * 1024ULL)
-                                continue;
-                            const uint8_t *slice = (const uint8_t *)(uintptr_t)
-                                ((intptr_t)sliceStart + slide);
-                            if (!nvReadableRange(slice, (size_t)sliceSize)) continue;
-                            NVProbeRecord *record = &records[count++];
-                            memcpy(record->header.segment, "__DATA", 6);
-                            memcpy(record->header.section, names[k], strlen(names[k]));
-                            record->header.vmaddr = sliceStart;
-                            record->header.size = sliceSize;
-                            record->mapped = slice;
-                            total += sliceSize;
-                        }
-                    }
-
                     if (!nvWantedSection(segName, secName) || !size ||
                         size > 4ULL * 1024ULL * 1024ULL || count >= 64 ||
                         total + size > 12ULL * 1024ULL * 1024ULL)
@@ -238,7 +213,7 @@ static void nvDumpMetadata(void) {
         return;
     }
 
-    NVProbeHeader header = {{'N','V','M','Y','N','A','V','1'}, 3, count, {0}, (int64_t)slide};
+    NVProbeHeader header = {{'N','V','M','Y','N','A','V','1'}, 4, count, {0}, (int64_t)slide};
     memcpy(header.imageUUID, uuid, sizeof(uuid));
     BOOL ok = nvWriteAll(fd, &header, sizeof(header));
     for (uint32_t i = 0; ok && i < count; ++i) {
