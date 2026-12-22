@@ -63,6 +63,14 @@ static BOOL nvWriteAll(int fd, const void *bytes, size_t length) {
 }
 
 static BOOL nvWantedSection(const char *segment, const char *section) {
+    if (strcmp(segment, "__TEXT") == 0) {
+        static const char *textWanted[] = {
+            "__cstring", "__objc_methname", "__objc_classname", "__objc_ivarname"
+        };
+        for (size_t i = 0; i < sizeof(textWanted) / sizeof(textWanted[0]); ++i)
+            if (strcmp(section, textWanted[i]) == 0) return YES;
+        return NO;
+    }
     if (strcmp(segment, "__DATA") != 0 && strcmp(segment, "__DATA_CONST") != 0)
         return NO;
     static const char *wanted[] = {
@@ -177,7 +185,7 @@ static void nvDumpMetadata(void) {
                             const uint64_t sliceStart = targets[k] - 0x20;
                             if (sliceStart < sections[s].addr ||
                                 sliceStart + sliceSize > sections[s].addr + sections[s].size ||
-                                count >= 64 || total + sliceSize > 4ULL * 1024ULL * 1024ULL)
+                                count >= 64 || total + sliceSize > 12ULL * 1024ULL * 1024ULL)
                                 continue;
                             const uint8_t *slice = (const uint8_t *)(uintptr_t)
                                 ((intptr_t)sliceStart + slide);
@@ -193,8 +201,8 @@ static void nvDumpMetadata(void) {
                     }
 
                     if (!nvWantedSection(segName, secName) || !size ||
-                        size > 1024ULL * 1024ULL || count >= 64 ||
-                        total + size > 4ULL * 1024ULL * 1024ULL)
+                        size > 4ULL * 1024ULL * 1024ULL || count >= 64 ||
+                        total + size > 12ULL * 1024ULL * 1024ULL)
                         continue;
 
                     const uint8_t *mapped = (const uint8_t *)(uintptr_t)
@@ -230,7 +238,7 @@ static void nvDumpMetadata(void) {
         return;
     }
 
-    NVProbeHeader header = {{'N','V','M','Y','N','A','V','1'}, 2, count, {0}, (int64_t)slide};
+    NVProbeHeader header = {{'N','V','M','Y','N','A','V','1'}, 3, count, {0}, (int64_t)slide};
     memcpy(header.imageUUID, uuid, sizeof(uuid));
     BOOL ok = nvWriteAll(fd, &header, sizeof(header));
     for (uint32_t i = 0; ok && i < count; ++i) {
