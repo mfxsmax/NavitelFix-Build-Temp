@@ -1,28 +1,19 @@
 # Build status — 2026-12-22
 
 - Repository: `mfxsmax/NavitelFix-Build-Temp`
-- Latest diagnostic version: `1.0.2`
-- Workflow run: [#4 — Build NavitelFix RootHide DEB](https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50993313761)
-- Result: **success**
-- Artifact: [NavitelFix-RootHide-1.0.2](https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50993313761/artifacts/17520086274)
-- DEB: `com.mfxsmax.navitelfix_1.0.2_iphoneos-arm64e.deb`
-- Package: `com.mfxsmax.navitelfix`
-- Version: `1.0.2`
-- Architecture: `iphoneos-arm64e`
-- Embedded tweak: Mach-O arm64 dylib
-- DEB SHA-256: `129e32d728df3c932d3ad8b806351a2a4ab7a33777576013abf7236f16824e56`
+- Candidate version: `1.0.3`
+- Native main-menu builder: image-relative offset `0x2ab804`.
+- `FullScreenMenuDlg` constructor: image-relative offset `0x8dbb0`.
+- Menu-list add-item method: virtual slot `0x148`.
+- Existing command IDs: Current location `0x103e`; Cursor `0x1043`.
+- Existing icon globals: `sm_find_nearest(.png/_p.png)` and `sm_near_cursor(.png/_p.png)`.
 
-## Analysis completed from the uploaded runtime `__TEXT` dump
+Version 1.0.3 appends the two native menu items after Settings while preserving the four existing items. The hook restores the original menu-list vtable after the menu is built.
 
-- Confirmed ARM64 Mach-O executable; size 17,186,816 bytes.
-- Located C++ RTTI names `FindNearestMenuExecutor`, `InstrFindNearest`, and `InstrFindNearestCursor`.
-- Located existing UI strings `Current location`, `Cursor`, `Near current position`, `Near cursor`, and `All types`.
-- Located code paths that construct the existing search-area choices and nearest-search labels.
+## Layout resource
 
-## Next diagnostic input
+The patched `NavitelFix-Skin-2x3.ns2` archive changes the day/night skin rows and columns to 3 and 2 respectively. It is a separate resource file; the original archive should be backed up before replacement.
 
-Version 1.0.2 adds `NavitelFix-navitel-metadata.bin`, an export of selected static read-only metadata sections. It intentionally excludes mutable `__data`, `__bss`, and runtime application state. Install 1.0.2, launch Navitel, and export this one metadata file from the app's Documents folder. It is needed to resolve C++ type metadata/vtables to exact native handler addresses and calling conventions.
+## Verification gate
 
-## Final feature status
-
-The requested Current location and Cursor main-menu shortcuts are not yet implemented. No native offsets or calling conventions have been guessed.
+Do not install or report success until the GitHub Actions build is green and the artifact exists. After installation, verify that six equal tiles appear and that both new buttons open the intended All types nearby results directly.
