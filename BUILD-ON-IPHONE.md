@@ -1,50 +1,19 @@
-# Build NavitelFix on the jailbroken iPhone
+# Build and diagnostic export on iPhone
 
-This is an alternative to GitHub-hosted runners. It builds locally on the iPhone and does not change GitHub billing, budgets, payment methods, or repository visibility.
+## Install the diagnostic package
 
-## 1. Requirements
+1. Install `NavitelFix-RootHide-1.0.2` through Sileo. It updates the same package identifier (`com.mfxsmax.navitelfix`) used by 1.0.1.
+2. Force-close Navitel, then launch Navitel Navigator 9.10.1715.
+3. Wait at least 5 seconds after the map opens.
+4. In Filza, open the Navitel app's Documents directory.
+5. Export only `NavitelFix-navitel-metadata.bin` and attach it to the project conversation.
 
-- RootHide jailbreak with its package bootstrap working.
-- NewTerm 3 (or another terminal that runs as the `mobile` user).
-- Network access on the iPhone for the initial Theos/SDK installation.
-- The iPhone must not be running the terminal as root.
+The package also creates `NavitelFix-navitel-text.bin`, but that file has already been received and analyzed; do not send it again.
 
-## 2. Install RootHide Theos
+## Data scope
 
-Open NewTerm as the normal `mobile` user and run:
+The metadata file contains selected static read-only sections used for C++ class metadata, vtables, and Objective-C metadata. The exporter explicitly excludes mutable `__data`, `__bss`, and runtime application state.
 
-```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
-```
+## Build validation
 
-Follow the installer prompts. If it asks whether to install the larger Swift toolchain, answer `n`; Swift is not needed for this Objective-C tweak. Allow it to install the required packages and patched iOS SDK.
-
-If the installer reports that the Procursus or Bingner package source is missing, stop and send the exact message; do not add a repository or change bootstrap settings blindly.
-
-## 3. Download the source
-
-While signed in to GitHub, download the ZIP of the private repository:
-
-`https://github.com/mfxsmax/NavitelFix/archive/refs/heads/main.zip`
-
-Extract it in the Files app. Keep `NavitelFix.m`, `NavitelFix.plist`, `Makefile`, and `control` together.
-
-## 4. Build
-
-In NewTerm, change directory to the extracted repository folder and run:
-
-```sh
-bash build-on-device.sh
-```
-
-A successful build prints `BUILD_OK` and copies the DEB to:
-
-`~/Documents/NavitelFix-build/`
-
-Do not install a package unless the script prints `BUILD_OK`.
-
-## 5. What this diagnostic build is for
-
-The current source is NavitelFix 1.0.1. It preserves the existing touch, drag, GPS, and keyboard compatibility hooks and adds a one-time in-memory Navitel __TEXT capture to the app's Documents folder. This is a diagnostic step for identifying the native menu action handlers; it does not yet add the two main-menu shortcuts.
-
-After installing this diagnostic build, launch Navitel once and wait at least 5 seconds. The tweak copies the already decrypted `__TEXT` segment on a background queue. Locate `NavitelFix-navitel-text.bin` in Navitel's Documents folder and export it from Filza. Keep the existing working package available so you can revert if needed.
+Do not install a package unless the GitHub Actions run succeeds and the artifact is present. Latest verified run: https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50993313761
