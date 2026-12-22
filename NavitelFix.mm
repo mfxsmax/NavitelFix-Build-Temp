@@ -649,7 +649,10 @@ typedef void (*NVMainMenuBuilderFn)(void *, void *, void *, void *, void *, void
 static NVMenuAddItemFn originalMenuAddItem;
 static NVFullScreenMenuCtorFn originalFullScreenMenuCtor;
 static NVMainMenuBuilderFn originalMainMenuBuilder;
+typedef BOOL (*NVFindNearestDialogHelperFn)(void *, void *, BOOL);
+static NVFindNearestDialogHelperFn originalFindNearestDialogHelper;
 static _Thread_local BOOL insideMainMenuBuilder;
+static BOOL mainMenuOpen;
 static void *mainMenuListObject;
 static void **mainMenuOriginalVtable;
 static void **mainMenuVtableCopy;
@@ -744,8 +747,14 @@ static void fullScreenMenuCtorHook(void *self, void *a1, void *a2, void *a3,
                                    void *a4, void *a5, void *a6, void *a7) {
     if (originalFullScreenMenuCtor)
         originalFullScreenMenuCtor(self, a1, a2, a3, a4, a5, a6, a7);
-    if (insideMainMenuBuilder && !mainMenuListObject)
-        patchMainMenuList(self);
+    if (insideMainMenuBuilder) {
+        mainMenuOpen = YES;
+        if (!mainMenuListObject) patchMainMenuList(self);
+    } else {
+        // The original Find submenu is another FullScreenMenuDlg. Once it is
+        // opened, its Current location/Cursor entries retain their old flow.
+        mainMenuOpen = NO;
+    }
 }
 
 static void restoreMainMenuListVtable(void) {
@@ -768,12 +777,86 @@ static void mainMenuBuilderHook(void *self, void *a1, void *a2, void *a3,
                                 void *a4, void *a5, void *a6, void *a7) {
     if (!originalMainMenuBuilder) return;
     restoreMainMenuListVtable();
+    mainMenuOpen = NO;
     insideMainMenuBuilder = YES;
     originalMainMenuBuilder(self, a1, a2, a3, a4, a5, a6, a7);
     insideMainMenuBuilder = NO;
     if (!mainMenuShortcutsAdded)
         trace("main menu shortcuts: stock Settings item was not observed; no shortcut rows added");
     restoreMainMenuListVtable();
+}
+
+
+
+// The original Current location/Cursor actions first create a category picker.
+// For the two main-menu shortcuts only, build that same native request object,
+// select its first (All types) category entry, and invoke the original result
+// action directly. The regular Find submenu keeps its original category picker.
+static BOOL findNearestDialogHelperHook(void *self, void *parent, BOOL isCursor) {
+    if (!mainMenuOpen || !originalFindNearestDialogHelper)
+        return originalFindNearestDialogHelper
+            ? originalFindNearestDialogHelper(self, parent, isCursor) : NO;
+
+    mainMenuOpen = NO; // consume the main-menu-only direct-search state
+    uint8_t dialogStorage[0x1b0] __attribute__((aligned(16))) = {0};
+    void *dialog = dialogStorage;
+
+    typedef void (*NVCtorFn)(void *, BOOL);
+    typedef void (*NVSetParentFn)(void *, void *);
+    typedef void (*NVDirectResultFn)(void *, void *);
+    typedef void (*NVDtorFn)(void *);
+
+    NVCtorFn ctor = (NVCtorFn)navRuntimeAddress(0x10008b53cULL);
+    NVSetParentFn setParent = (NVSetParentFn)navRuntimeAddress(0x1002f00fcULL);
+    NVDirectResultFn openResults = (NVDirectResultFn)navRuntimeAddress(0x10008b8a0ULL);
+    NVDtorFn dtor = (NVDtorFn)navRuntimeAddress(0x1002f01d4ULL);
+
+    if (!ctor || !setParent || !openResults || !dtor) {
+        trace("direct All types: native helper address unavailable; falling back");
+        return originalFindNearestDialogHelper(self, parent, isCursor);
+    }
+
+    ctor(dialog, isCursor);
+    setParent(dialog, parent);
+
+    void *list = NULL;
+    if (readableRange((const uint8_t *)dialog + 0x170, sizeof(void *)))
+        memcpy(&list, (const uint8_t *)dialog + 0x170, sizeof(list));
+
+    void *indexArray = NULL;
+    void *itemArray = NULL;
+    if (list && readableRange((const uint8_t *)list + 0x490, sizeof(void *)) &&
+        readableRange((const uint8_t *)list + 0x4d0, sizeof(void *))) {
+        memcpy(&indexArray, (const uint8_t *)list + 0x490, sizeof(indexArray));
+        memcpy(&itemArray, (const uint8_t *)list + 0x4d0, sizeof(itemArray));
+    }
+
+    void *entry = NULL;
+    uint64_t itemIndex = UINT64_MAX;
+    if (indexArray && readableRange(indexArray, sizeof(void *))) {
+        memcpy(&entry, indexArray, sizeof(entry)); // category row zero = All types
+        if (entry && readableRange((const uint8_t *)entry + 8, sizeof(itemIndex)))
+            memcpy(&itemIndex, (const uint8_t *)entry + 8, sizeof(itemIndex));
+    }
+
+    void *item = NULL;
+    if (itemArray && itemIndex != UINT64_MAX && itemIndex < 0x10000) {
+        const uint8_t *itemSlot = (const uint8_t *)itemArray + itemIndex * 16 + 8;
+        if (readableRange(itemSlot, sizeof(item)))
+            memcpy(&item, itemSlot, sizeof(item));
+    }
+
+    if (item && readableRange(item, 0x10)) {
+        trace("direct All types: opening native results (cursor=%d, item=%p)",
+              (int)isCursor, item);
+        openResults(dialog, item);
+        dtor(dialog);
+        return YES;
+    }
+
+    trace("direct All types: category row lookup failed; restoring original picker");
+    dtor(dialog);
+    return originalFindNearestDialogHelper(self, parent, isCursor);
 }
 
 static void installMainMenuHooks(void) {
@@ -795,8 +878,15 @@ static void installMainMenuHooks(void) {
                    (void **)&originalFullScreenMenuCtor);
     MSHookFunction(builder, (void *)&mainMenuBuilderHook,
                    (void **)&originalMainMenuBuilder);
-    if (originalFullScreenMenuCtor && originalMainMenuBuilder)
-        trace("main menu shortcuts: native constructor and main-menu builder hooks installed");
+    void *nearestHelper = (void *)navRuntimeAddress(0x10008b484ULL);
+    if (nearestHelper && dladdr(nearestHelper, &info) &&
+        (uintptr_t)info.dli_fbase == navImageBase) {
+        MSHookFunction(nearestHelper, (void *)&findNearestDialogHelperHook,
+                       (void **)&originalFindNearestDialogHelper);
+    }
+    if (originalFullScreenMenuCtor && originalMainMenuBuilder &&
+        originalFindNearestDialogHelper)
+        trace("main menu shortcuts: menu builder, dialog constructor, and direct All types hooks installed");
     else
         trace("main menu shortcuts: hook installation incomplete");
 }
