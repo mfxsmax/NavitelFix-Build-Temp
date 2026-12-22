@@ -21,12 +21,18 @@ static char gEventLogPath[PATH_MAX] = {0};
 
 typedef void (*NVMenuEventFn)(void *, uint32_t, void *);
 typedef void (*NVDialogEventFn)(void *, void *, void *);
+typedef void (*NVConstructor3Fn)(void *, void *, uint32_t);
+typedef void (*NVConstructor2Fn)(void *, void *);
 typedef void *(*NVFilterFactoryFn)(void *);
 
 static NVMenuEventFn gOrigMarketMenuListener = NULL;
 static NVMenuEventFn gOrigFindNearestMenuExecutor = NULL;
 static NVDialogEventFn gOrigPOIFilterDlgEvent = NULL;
 static NVDialogEventFn gOrigPOIFilterOptionsDlgEvent = NULL;
+static NVConstructor3Fn gOrigMarketMenuCtor = NULL;
+static NVConstructor3Fn gOrigFindNearestDlgCtor = NULL;
+static NVConstructor2Fn gOrigFindPOIDlgCtor = NULL;
+static NVConstructor2Fn gOrigPOIFilterDlgCtor = NULL;
 static NVFilterFactoryFn gOrigPOIFilterFactory = NULL;
 
 static const uint8_t kExpectedUUID[16] = {
@@ -141,9 +147,42 @@ static void *nvHookPOIFilterFactory(void *self) {
     return result;
 }
 
+
+static void nvHookMarketMenuCtor(void *self, void *arg1, uint32_t arg2) {
+    nvAppendEvent("MarketMenuCtor self=%p arg1=%p arg2=%u", self, arg1, arg2);
+    if (gOrigMarketMenuCtor) gOrigMarketMenuCtor(self, arg1, arg2);
+}
+
+static void nvHookFindNearestDlgCtor(void *self, void *arg1, uint32_t arg2) {
+    nvAppendEvent("FindNearestDlgCtor self=%p arg1=%p arg2=%u", self, arg1, arg2);
+    if (gOrigFindNearestDlgCtor) gOrigFindNearestDlgCtor(self, arg1, arg2);
+}
+
+static void nvHookFindPOIDlgCtor(void *self, void *arg1) {
+    nvAppendEvent("FindPOIDlgCtor self=%p arg1=%p", self, arg1);
+    if (gOrigFindPOIDlgCtor) gOrigFindPOIDlgCtor(self, arg1);
+}
+
+static void nvHookPOIFilterDlgCtor(void *self, void *filter) {
+    uintptr_t filterVtable = 0;
+    if (filter && nvReadableRange(filter, sizeof(filterVtable)))
+        memcpy(&filterVtable, filter, sizeof(filterVtable));
+    nvAppendEvent("POIFilterDlgCtor self=%p filter=%p filterVtable=%p",
+        self, filter, (void *)filterVtable);
+    if (gOrigPOIFilterDlgCtor) gOrigPOIFilterDlgCtor(self, filter);
+}
+
 static void nvInstallHooks(void) {
     if (gHooksInstalled || !gImageVerified || !gImageSlide) return;
     gHooksInstalled = YES;
+    MSHookFunction((void *)(gImageSlide + 0x1002574d0),
+        (void *)nvHookMarketMenuCtor, (void **)&gOrigMarketMenuCtor);
+    MSHookFunction((void *)(gImageSlide + 0x10008b940),
+        (void *)nvHookFindNearestDlgCtor, (void **)&gOrigFindNearestDlgCtor);
+    MSHookFunction((void *)(gImageSlide + 0x10008b53c),
+        (void *)nvHookFindPOIDlgCtor, (void **)&gOrigFindPOIDlgCtor);
+    MSHookFunction((void *)(gImageSlide + 0x1002a1488),
+        (void *)nvHookPOIFilterDlgCtor, (void **)&gOrigPOIFilterDlgCtor);
     MSHookFunction((void *)(gImageSlide + 0x10025675c),
         (void *)nvHookMarketMenuListener, (void **)&gOrigMarketMenuListener);
     MSHookFunction((void *)(gImageSlide + 0x10008a918),
@@ -154,7 +193,7 @@ static void nvInstallHooks(void) {
         (void *)nvHookPOIFilterOptionsDlgEvent, (void **)&gOrigPOIFilterOptionsDlgEvent);
     MSHookFunction((void *)(gImageSlide + 0x10008d700),
         (void *)nvHookPOIFilterFactory, (void **)&gOrigPOIFilterFactory);
-    nvAppendEvent("Hooks installed for 9.10.1715.0; diagnostic only, no event changes");
+    nvAppendEvent("Hooks installed for 9.10.1715.0; constructors, event IDs, and filter type logged; original behavior preserved");
 }
 
 static BOOL nvWriteAll(int fd, const void *bytes, size_t length) {
@@ -182,7 +221,7 @@ static BOOL nvWantedSection(const char *segment, const char *section) {
         return NO;
     static const char *wanted[] = {
         "__const", "__cfstring", "__got", "__la_symbol_ptr", "__mod_init_func",
-        "__data", "__objc_classlist", "__objc_nlclslist",
+        "__data", "__bss", "__common", "__objc_classlist", "__objc_nlclslist",
         "__objc_catlist", "__objc_nlcatlist", "__objc_protolist",
         "__objc_protorefs", "__objc_const", "__objc_selrefs",
         "__objc_classrefs", "__objc_superrefs", "__objc_ivar",
