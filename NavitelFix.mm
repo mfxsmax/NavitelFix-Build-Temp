@@ -231,7 +231,7 @@ static BOOL methodInApp(Method m) {
 
 static void refreshStatus(void) {
     if (statusLabel)
-        statusLabel.text = [NSString stringWithFormat:@"NavitelFix 1.0.1 | Touch:%@ GPS:%@\nKeyboard:%@\nKeyTarget:%@\nLast:%@",
+        statusLabel.text = [NSString stringWithFormat:@"NavitelFix 1.0.4 | Touch:%@ GPS:%@\nKeyboard:%@\nKeyTarget:%@\nLast:%@",
             touchStatus, hasGPSHook ? @"OK" : @"SKIP", keyboardStatus, keyInputStatus, lastPath];
 }
 static void reportPath(NSString *path) {
@@ -669,34 +669,36 @@ static void menuAddItemHook(void *self, void *label, void *iconNormal,
                             uint32_t itemID, uintptr_t extra) {
     NVMenuAddItemFn original = originalMenuAddItem;
     if (!original) return;
-    original(self, label, iconNormal, iconPressed, iconExtra, itemID, extra);
+    if (self == mainMenuListObject && insideMainMenuBuilder && !mainMenuShortcutsAdded) {
+        mainMenuShortcutsAdded = YES;
+        auto addFirstRow = [&]() -> bool {
+            uintptr_t currentIcon = navRuntimeAddress(0x101219e28ULL);       // sm_find_nearest.png
+            uintptr_t currentPressed = navRuntimeAddress(0x101219e68ULL);    // sm_find_nearest_p.png
+            uintptr_t cursorIcon = navRuntimeAddress(0x10121b4e8ULL);        // sm_near_cursor.png
+            uintptr_t cursorPressed = navRuntimeAddress(0x10121b528ULL);    // sm_near_cursor_p.png
 
-    if (self != mainMenuListObject || itemID != 0x1027 || mainMenuShortcutsAdded)
-        return;
+            if (!readableRange((const void *)currentIcon, 0x20) ||
+                !readableRange((const void *)currentPressed, 0x20) ||
+                !readableRange((const void *)cursorIcon, 0x20) ||
+                !readableRange((const void *)cursorPressed, 0x20)) {
+                trace("main menu shortcuts: icon resource pointers are not readable");
+                return false;
+            }
 
-    uintptr_t currentIcon = navRuntimeAddress(0x101219e28ULL);       // sm_find_nearest.png
-    uintptr_t currentPressed = navRuntimeAddress(0x101219e68ULL);    // sm_find_nearest_p.png
-    uintptr_t cursorIcon = navRuntimeAddress(0x10121b4e8ULL);        // sm_near_cursor.png
-    uintptr_t cursorPressed = navRuntimeAddress(0x10121b528ULL);    // sm_near_cursor_p.png
-
-    if (!readableRange((const void *)currentIcon, 0x20) ||
-        !readableRange((const void *)currentPressed, 0x20) ||
-        !readableRange((const void *)cursorIcon, 0x20) ||
-        !readableRange((const void *)cursorPressed, 0x20)) {
-        trace("main menu shortcuts: icon resource pointers are not readable");
-        return;
+            std::wstring currentLabel = L"Current location";
+            std::wstring cursorLabel = L"Cursor";
+            // These are the original FindNearestMenuExecutor command IDs:
+            // 0x103e = Current location, 0x1043 = Cursor.
+            original(self, &currentLabel, (void *)currentIcon, (void *)currentPressed,
+                     (void *)currentIcon, 0x103e, 0);
+            original(self, &cursorLabel, (void *)cursorIcon, (void *)cursorPressed,
+                     (void *)cursorIcon, 0x1043, 0);
+            trace("main menu shortcuts: inserted Current location and Cursor before stock tiles");
+            return true;
+        };
+        mainMenuShortcutsAdded = addFirstRow();
     }
-
-    std::wstring currentLabel = L"Current location";
-    std::wstring cursorLabel = L"Cursor";
-    // These are the original FindNearestMenuExecutor command IDs:
-    // 0x103e = Current location, 0x1043 = Cursor.
-    original(self, &currentLabel, (void *)currentIcon, (void *)currentPressed,
-             (void *)currentIcon, 0x103e, 0);
-    original(self, &cursorLabel, (void *)cursorIcon, (void *)cursorPressed,
-             (void *)cursorIcon, 0x1043, 0);
-    mainMenuShortcutsAdded = YES;
-    trace("main menu shortcuts: appended Current location (0x103e) and Cursor (0x1043)");
+    original(self, label, iconNormal, iconPressed, iconExtra, itemID, extra);
 }
 
 static void patchMainMenuList(void *dialog) {
@@ -781,8 +783,10 @@ static void mainMenuBuilderHook(void *self, void *a1, void *a2, void *a3,
     insideMainMenuBuilder = YES;
     originalMainMenuBuilder(self, a1, a2, a3, a4, a5, a6, a7);
     insideMainMenuBuilder = NO;
-    if (!mainMenuShortcutsAdded)
-        trace("main menu shortcuts: stock Settings item was not observed; no shortcut rows added");
+    if (!mainMenuShortcutsAdded) {
+        mainMenuOpen = NO;
+        trace("main menu shortcuts: no shortcut rows added");
+    }
     restoreMainMenuListVtable();
 }
 
@@ -1486,217 +1490,6 @@ static void startWatchdog(void) {
 }
 
 
-static void dumpDecryptedMainText(void) {
-    if (atomic_exchange_explicit(&didDumpExecutable, true, memory_order_relaxed)) return;
-    uint32_t imageCount = _dyld_image_count();
-    for (uint32_t i = 0; i < imageCount; ++i) {
-        const char *imageName = _dyld_get_image_name(i);
-        if (!imageName || !strstr(imageName, "/navitel.app/navitel")) continue;
-        const struct mach_header *header = _dyld_get_image_header(i);
-        if (!header || header->magic != MH_MAGIC_64) {
-            trace("menu dump: main image is not a 64-bit Mach-O");
-            return;
-        }
-        const struct mach_header_64 *mh = (const struct mach_header_64 *)header;
-        intptr_t slide = _dyld_get_image_vmaddr_slide(i);
-        const struct load_command *command =
-            (const struct load_command *)((const uint8_t *)mh + sizeof(struct mach_header_64));
-        for (uint32_t c = 0; c < mh->ncmds; ++c) {
-            if (command->cmd == LC_SEGMENT_64) {
-                const struct segment_command_64 *segment =
-                    (const struct segment_command_64 *)command;
-                if (strncmp(segment->segname, "__TEXT", sizeof(segment->segname)) == 0) {
-                    uint64_t length = segment->filesize;
-                    if (!length || length > 64ULL * 1024ULL * 1024ULL) {
-                        trace("menu dump: invalid __TEXT size=%llu", (unsigned long long)length);
-                        return;
-                    }
-                    uintptr_t address = (uintptr_t)((intptr_t)segment->vmaddr + slide);
-                    NSString *documents = NSSearchPathForDirectoriesInDomains(
-                        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-                    if (!documents.length) {
-                        trace("menu dump: Documents path unavailable");
-                        return;
-                    }
-                    NSString *path = [documents stringByAppendingPathComponent:
-                                      @"NavitelFix-navitel-text.bin"];
-                    int fd = open(path.fileSystemRepresentation,
-                                  O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-                    if (fd < 0) {
-                        trace("menu dump: open failed errno=%d", errno);
-                        return;
-                    }
-                    uint64_t offset = 0;
-                    BOOL ok = YES;
-                    while (offset < length) {
-                        size_t chunk = (size_t)MIN(1024ULL * 1024ULL, length - offset);
-                        ssize_t written = write(fd, (const void *)(address + (uintptr_t)offset), chunk);
-                        if (written <= 0) {
-                            trace("menu dump: write failed errno=%d offset=%llu",
-                                  errno, (unsigned long long)offset);
-                            ok = NO;
-                            break;
-                        }
-                        offset += (uint64_t)written;
-                    }
-                    (void)fsync(fd);
-                    close(fd);
-                    trace("menu dump: %s bytes=%llu image=%s",
-                          ok ? "complete" : "partial",
-                          (unsigned long long)offset, imageName);
-                    return;
-                }
-            }
-            command = (const struct load_command *)((const uint8_t *)command + command->cmdsize);
-        }
-        trace("menu dump: __TEXT segment not found");
-        return;
-    }
-    trace("menu dump: Navitel executable image not found");
-}
-
-
-typedef struct __attribute__((packed)) {
-    char magic[8];
-    uint32_t version;
-    uint32_t sectionCount;
-} NavitelMetadataDumpHeader;
-
-typedef struct __attribute__((packed)) {
-    char segment[16];
-    char section[16];
-    uint64_t vmaddr;
-    uint64_t size;
-} NavitelMetadataSectionHeader;
-
-static BOOL writeBytesFully(int fd, const void *buffer, size_t length) {
-    const uint8_t *bytes = (const uint8_t *)buffer;
-    size_t done = 0;
-    while (done < length) {
-        ssize_t n = write(fd, bytes + done, length - done);
-        if (n <= 0) return NO;
-        done += (size_t)n;
-    }
-    return YES;
-}
-
-static BOOL metadataSectionAllowed(const char *name) {
-    static const char *const allowed[] = {
-        "__const", "__cfstring", "__objc_classlist", "__objc_nlclslist",
-        "__objc_catlist", "__objc_nlcatlist", "__objc_protolist",
-        "__objc_imageinfo", "__objc_const", "__objc_selrefs",
-        "__objc_protorefs", "__objc_classrefs", "__objc_superrefs",
-        "__objc_ivar", "__objc_data"
-    };
-    for (size_t i = 0; i < sizeof(allowed)/sizeof(allowed[0]); ++i)
-        if (strncmp(name, allowed[i], 16) == 0) return YES;
-    return NO;
-}
-
-// Export only static read-only metadata sections. Mutable __data/__bss and
-// runtime application state are intentionally excluded from this diagnostic.
-static void dumpNavitelMetadata(void) {
-    if (atomic_exchange_explicit(&didDumpMetadata, true, memory_order_relaxed)) return;
-    uint32_t imageCount = _dyld_image_count();
-    for (uint32_t i = 0; i < imageCount; ++i) {
-        const char *imageName = _dyld_get_image_name(i);
-        if (!imageName || !strstr(imageName, "/navitel.app/navitel")) continue;
-        const struct mach_header *header = _dyld_get_image_header(i);
-        if (!header || header->magic != MH_MAGIC_64) {
-            trace("metadata dump: main image is not a 64-bit Mach-O");
-            return;
-        }
-        const struct mach_header_64 *mh = (const struct mach_header_64 *)header;
-        intptr_t slide = _dyld_get_image_vmaddr_slide(i);
-        struct {
-            const struct section_64 *section;
-            const char *segmentName;
-        } selected[128];
-        uint32_t selectedCount = 0;
-        const struct load_command *command =
-            (const struct load_command *)((const uint8_t *)mh + sizeof(struct mach_header_64));
-        for (uint32_t c = 0; c < mh->ncmds; ++c) {
-            if (command->cmd == LC_SEGMENT_64) {
-                const struct segment_command_64 *segment =
-                    (const struct segment_command_64 *)command;
-                if (strncmp(segment->segname, "__DATA", 16) == 0 ||
-                    strncmp(segment->segname, "__DATA_CONST", 16) == 0) {
-                    const struct section_64 *section =
-                        (const struct section_64 *)((const uint8_t *)segment + sizeof(*segment));
-                    for (uint32_t j = 0; j < segment->nsects; ++j) {
-                        if (selectedCount >= sizeof(selected)/sizeof(selected[0])) break;
-                        if (!metadataSectionAllowed(section[j].sectname) ||
-                            !section[j].size || section[j].size > 2ULL*1024ULL*1024ULL)
-                            continue;
-                        uintptr_t address = (uintptr_t)((intptr_t)section[j].addr + slide);
-                        if (!readableRange((const void *)address, (size_t)section[j].size)) {
-                            trace("metadata dump: skip unreadable %s,%s",
-                                  segment->segname, section[j].sectname);
-                            continue;
-                        }
-                        selected[selectedCount].section = &section[j];
-                        selected[selectedCount].segmentName = segment->segname;
-                        ++selectedCount;
-                    }
-                }
-            }
-            command = (const struct load_command *)((const uint8_t *)command + command->cmdsize);
-        }
-        NSString *documents = NSSearchPathForDirectoriesInDomains(
-            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-        if (!documents.length) {
-            trace("metadata dump: Documents path unavailable");
-            return;
-        }
-        NSString *path = [documents stringByAppendingPathComponent:
-                          @"NavitelFix-navitel-metadata.bin"];
-        int fd = open(path.fileSystemRepresentation,
-                      O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-        if (fd < 0) {
-            trace("metadata dump: open failed errno=%d", errno);
-            return;
-        }
-        NavitelMetadataDumpHeader dumpHeader = {};
-        memcpy(dumpHeader.magic, "NVMETA1", 7);
-        dumpHeader.version = 1;
-        dumpHeader.sectionCount = selectedCount;
-        BOOL ok = writeBytesFully(fd, &dumpHeader, sizeof(dumpHeader));
-        for (uint32_t j = 0; ok && j < selectedCount; ++j) {
-            const struct section_64 *section = selected[j].section;
-            NavitelMetadataSectionHeader sectionHeader = {};
-            strncpy(sectionHeader.segment, selected[j].segmentName, sizeof(sectionHeader.segment)-1);
-            strncpy(sectionHeader.section, section->sectname, sizeof(sectionHeader.section)-1);
-            sectionHeader.vmaddr = (uint64_t)((intptr_t)section->addr + slide);
-            sectionHeader.size = section->size;
-            ok = writeBytesFully(fd, &sectionHeader, sizeof(sectionHeader));
-            uintptr_t address = (uintptr_t)sectionHeader.vmaddr;
-            uint64_t remaining = section->size;
-            while (ok && remaining) {
-                size_t chunk = (size_t)MIN(65536ULL, remaining);
-                if (!readableRange((const void *)address, chunk) ||
-                    !writeBytesFully(fd, (const void *)address, chunk)) {
-                    ok = NO;
-                    trace("metadata dump: write failed section=%s offset=%llu errno=%d",
-                          section->sectname,
-                          (unsigned long long)(section->size - remaining), errno);
-                    break;
-                }
-                address += chunk;
-                remaining -= chunk;
-            }
-            if (ok) trace("metadata dump: wrote %s,%s bytes=%llu",
-                          selected[j].segmentName, section->sectname,
-                          (unsigned long long)section->size);
-        }
-        (void)fsync(fd);
-        close(fd);
-        trace("metadata dump: %s sections=%u image=%s",
-              ok ? "complete" : "partial", selectedCount, imageName);
-        return;
-    }
-    trace("metadata dump: Navitel executable image not found");
-}
-
 static void openLocalLog(void) {
     NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     if (!documents.length) return;
@@ -1715,7 +1508,7 @@ __attribute__((constructor)) static void NavitelFixInit(void) {
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
         if (![version isEqualToString:@"9.10.1715"]) return;
         openLocalLog();
-        trace("NavitelFix 1.0.3 loaded; native main-menu shortcut injection enabled");
+        trace("NavitelFix 1.0.4 loaded; native main-menu shortcut injection enabled");
         dispatch_async(dispatch_get_main_queue(), ^{
             atomic_store_explicit(&mainThreadPort, (uintptr_t)mach_thread_self(), memory_order_relaxed);
             atomic_store_explicit(&lastMainNS, monotonicNS(), memory_order_relaxed);
@@ -1746,12 +1539,6 @@ __attribute__((constructor)) static void NavitelFixInit(void) {
             startCoordinatePasteMonitor();
             trace("diagnostic ready");
             startWatchdog();
-            // The on-disk App Store executable is still FairPlay-encrypted.
-            // Copy its already mapped/decrypted __TEXT from memory off the main queue.
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
-                           dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                @autoreleasepool { dumpDecryptedMainText(); dumpNavitelMetadata(); }
-            });
             showLoadBadge(0);
         });
     }
