@@ -10,14 +10,14 @@ Repurpose the existing **My Navitel** main-menu button to run the native flow:
 
 No new buttons. No changes to Find, Route, Settings, or original submenu actions.
 
-## Current stage: read-only metadata probe
+## Current stage: passive native-event diagnostic probe
 
-The first package is deliberately diagnostic-only. It:
+The diagnostic package:
 - loads only in `su.navitel.app` version `9.10.1715`;
 - verifies the main executable UUID;
 - exports read-only Objective-C metadata plus initialized data, C++ RTTI, and string sections;
 - writes `MyNavitelProbe-metadata.bin` and `MyNavitelProbe.log` to Navitel's Documents directory;
-- does not hook UI actions, synthesize taps, change GPS, or modify application state.
+- logs native menu and POI-filter event IDs while always calling the original handlers unchanged; it does not synthesize taps, change GPS, or alter selections.
 
 The runtime action for My Navitel and the native All types selection path must be proven from the metadata before implementing the actual shortcut. Do not add speculative function offsets.
 
