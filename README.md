@@ -2,7 +2,11 @@
 
 This repository builds NavitelFix for Navitel Navigator 9.10.1715 (`su.navitel.app`) on Dopamine/RootHide iOS 16.
 
-## Current diagnostic build
+## Latest diagnostic build — 1.0.2
+
+GitHub Actions run: [#4 — successful build and package validation](https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50993313761).
+
+Artifact: [NavitelFix-RootHide-1.0.2](https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50993313761/artifacts/17520086274).
 
 Version 1.0.2 preserves the existing touch/tap/drag, GPS run-loop, coordinate paste, and keyboard compatibility hooks. It captures:
 
@@ -21,12 +25,6 @@ The metadata export intentionally excludes mutable `__data`, `__bss`, and runtim
 - Existing submenu buttons remain unchanged.
 - Existing touch, scrolling, GPS, and keyboard behavior must be preserved.
 
-## Build
-
-GitHub Actions builds on a macOS runner using RootHide Theos and validates package metadata, the embedded arm64 dylib, and the DEB SHA-256.
-
-Do not install a package unless the workflow succeeds and its artifact is present.
-
 ## Status
 
-The runtime `__TEXT` dump has identified the nearest-search classes and the existing `Current location` / `Cursor` labels. The read-only metadata dump from 1.0.2 is the next analysis input needed to map class metadata to exact native handlers. The final shortcuts are not yet implemented.
+The runtime `__TEXT` dump has identified nearest-search classes and existing `Current location` / `Cursor` labels. The 1.0.2 metadata dump is the next analysis input needed to map class metadata to exact native handlers. The final shortcuts are not yet implemented.
