@@ -1,6 +1,6 @@
 # MyNavitel Shortcut
 
-A separate RootHide tweak project. It does not modify or depend on the NavitelFix 0.6.0 source or package.
+A separate RootHide tweak project. It does not modify or depend on the NavitelFix compatibility package.
 
 ## Agreed target
 
@@ -10,16 +10,17 @@ Repurpose the existing **My Navitel** main-menu button to run the native flow:
 
 No new buttons. No changes to Find, Route, Settings, or original submenu actions.
 
-## Current stage: passive native-event diagnostic probe
+## Current stage: passive native-event probe 0.1.4
 
-The diagnostic package also captures initialized BSS/common data and logs the constructors for My Navitel, Nearest Places, Current location, and POI filter dialogs.\n\nThe diagnostic package:
-- loads only in `su.navitel.app` version `9.10.1715`;
-- verifies the main executable UUID;
-- exports read-only Objective-C metadata plus initialized data, C++ RTTI, and string sections;
-- writes `MyNavitelProbe-metadata.bin` and `MyNavitelProbe.log` to Navitel's Documents directory;
-- logs native menu and POI-filter event IDs while always calling the original handlers unchanged; it does not synthesize taps, change GPS, or alter selections.
+The previous runtime trace proved the `FindNearestMenuExecutor` action (`0x103e`) and the constructors for `FindPOIDlg` and `FindNearestDlg`. Static analysis also located the `FindNearestDlg` event handler at image-relative offset `0x8bfdc`.
 
-The runtime action for My Navitel and the native All types selection path must be proven from the metadata before implementing the actual shortcut. Do not add speculative function offsets.
+Version 0.1.4 adds one read-only event hook at that handler. It records the native event type and selected item index so we can identify the exact **All types** selection path. It always calls the original handler unchanged. It does not synthesize taps, alter menu items, change GPS, or change filter selections.
+
+The probe still verifies the Navitel executable UUID and writes its diagnostic log and metadata to Navitel's Documents directory. It loads only in `su.navitel.app` version `9.10.1715`.
+
+## Why this extra probe is necessary
+
+The menu command `0x103e` is confirmed as the Current location action, but the available trace does not yet identify the final All types event. We should not claim that a direct shortcut bypasses the category step until that event is known.
 
 ## Build
 
