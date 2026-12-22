@@ -1,16 +1,15 @@
 # NavitelFix — RootHide build workspace
 
-This repository is a build workspace for the NavitelFix tweak targeting Navitel Navigator 9.10.1715 (`su.navitel.app`) on Dopamine/RootHide iOS 16.
+This repository builds NavitelFix for Navitel Navigator 9.10.1715 (`su.navitel.app`) on Dopamine/RootHide iOS 16.
 
-## Baseline included
+## Current diagnostic build
 
-The source is copied from the user's private NavitelFix repository at version 1.0.1. It preserves the existing touch/tap/drag, GPS run-loop, coordinate paste, and keyboard diagnostics/fixes.
+Version 1.0.2 preserves the existing touch/tap/drag, GPS run-loop, coordinate paste, and keyboard compatibility hooks. It captures:
 
-Version 1.0.1 is a diagnostic build: it copies the already-decrypted in-memory Navitel `__TEXT` segment to the app's Documents folder as:
+- The decrypted in-memory `__TEXT` segment as `NavitelFix-navitel-text.bin`.
+- Selected read-only `__DATA` metadata sections as `NavitelFix-navitel-metadata.bin`.
 
-`NavitelFix-navitel-text.bin`
-
-That runtime dump is required to identify the exact native action entry points safely. The source does **not** yet implement the two requested main-menu shortcuts.
+The metadata export intentionally excludes mutable `__data`, `__bss`, and runtime application state. It is intended to map C++ type metadata and native handler/vtable references without exporting user session data.
 
 ## Requested final UI
 
@@ -24,10 +23,10 @@ That runtime dump is required to identify the exact native action entry points s
 
 ## Build
 
-GitHub Actions uses a macOS hosted runner and RootHide Theos. A successful workflow validates the DEB package name, version, architecture, embedded tweak binary, and SHA-256 before uploading the artifact.
+GitHub Actions builds on a macOS runner using RootHide Theos and validates package metadata, the embedded arm64 dylib, and the DEB SHA-256.
 
-Do not install a package unless the workflow reports success and the artifact is present.
+Do not install a package unless the workflow succeeds and its artifact is present.
 
-## Important status
+## Status
 
-This workspace currently contains the 1.0.1 diagnostic baseline. It is not the final shortcut build until the native menu handlers have been identified from the runtime dump, implemented, and verified.
+The runtime `__TEXT` dump has identified the nearest-search classes and the existing `Current location` / `Cursor` labels. The read-only metadata dump from 1.0.2 is the next analysis input needed to map class metadata to exact native handlers. The final shortcuts are not yet implemented.
