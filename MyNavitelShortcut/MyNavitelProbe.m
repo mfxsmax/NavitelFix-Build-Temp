@@ -1,4 +1,8 @@
 #import <Foundation/Foundation.h>
+#import <substrate.h>
+#include <stdio.h>
+#include <limits.h>
+#include <sys/time.h>
 #import <mach/mach.h>
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
@@ -8,6 +12,21 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import <errno.h>
+
+static intptr_t gImageSlide = 0;
+static BOOL gImageVerified = NO;
+static BOOL gHooksInstalled = NO;
+static char gEventLogPath[PATH_MAX] = {0};
+
+typedef void (*NVMenuEventFn)(void *, uint32_t, void *);
+typedef void (*NVDialogEventFn)(void *, void *, void *);
+typedef void *(*NVFilterFactoryFn)(void *);
+
+static NVMenuEventFn gOrigMarketMenuListener = NULL;
+static NVMenuEventFn gOrigFindNearestMenuExecutor = NULL;
+static NVDialogEventFn gOrigPOIFilterDlgEvent = NULL;
+static NVDialogEventFn gOrigPOIFilterOptionsDlgEvent = NULL;
+static NVFilterFactoryFn gOrigPOIFilterFactory = NULL;
 
 static const uint8_t kExpectedUUID[16] = {
     0x45,0x86,0x80,0x7c,0x13,0x08,0x3d,0x12,
@@ -49,6 +68,92 @@ static BOOL nvReadableRange(const void *ptr, size_t length) {
         start >= (uintptr_t)region &&
         start - (uintptr_t)region <= regionSize &&
         length <= regionSize - (start - (uintptr_t)region);
+}
+
+ 
+static void nvAppendEvent(const char *format, ...) {
+    if (!gEventLogPath[0]) return;
+    char line[512];
+    struct timeval tv = {0};
+    gettimeofday(&tv, NULL);
+    int prefix = snprintf(line, sizeof(line), "[%lld.%03lld] ",
+        (long long)tv.tv_sec, (long long)(tv.tv_usec / 1000));
+    if (prefix < 0 || (size_t)prefix >= sizeof(line)) return;
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(line + prefix, sizeof(line) - (size_t)prefix, format, args);
+    va_end(args);
+    if (n < 0) return;
+    size_t length = (size_t)prefix + (size_t)n;
+    if (length >= sizeof(line) - 1) length = sizeof(line) - 2;
+    line[length++] = '\\n';
+    int fd = open(gEventLogPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    (void)write(fd, line, length);
+    close(fd);
+}
+
+static void nvHookMarketMenuListener(void *self, uint32_t event, void *state) {
+    nvAppendEvent("MarketMenuListener event=0x%08x self=%p state=%p",
+        event, self, state);
+    if (gOrigMarketMenuListener) gOrigMarketMenuListener(self, event, state);
+}
+
+static void nvHookFindNearestMenuExecutor(void *self, uint32_t event, void *state) {
+    nvAppendEvent("FindNearestMenuExecutor event=0x%08x self=%p state=%p",
+        event, self, state);
+    if (gOrigFindNearestMenuExecutor) gOrigFindNearestMenuExecutor(self, event, state);
+}
+
+static void nvLogDialogEvent(const char *name, void *self, void *sender, void *eventObject) {
+    uint32_t eventType = 0;
+    int32_t itemIndex = -1;
+    if (eventObject && nvReadableRange((const uint8_t *)eventObject + 8, sizeof(eventType)))
+        memcpy(&eventType, (const uint8_t *)eventObject + 8, sizeof(eventType));
+    if (eventObject && nvReadableRange((const uint8_t *)eventObject + 0x18, sizeof(itemIndex)))
+        memcpy(&itemIndex, (const uint8_t *)eventObject + 0x18, sizeof(itemIndex));
+    nvAppendEvent("%s eventType=0x%08x itemIndex=%d self=%p sender=%p event=%p",
+        name, eventType, itemIndex, self, sender, eventObject);
+}
+
+static void nvHookPOIFilterDlgEvent(void *self, void *sender, void *eventObject) {
+    nvLogDialogEvent("POIFilterDlg", self, sender, eventObject);
+    if (gOrigPOIFilterDlgEvent) gOrigPOIFilterDlgEvent(self, sender, eventObject);
+}
+
+static void nvHookPOIFilterOptionsDlgEvent(void *self, void *sender, void *eventObject) {
+    nvLogDialogEvent("POIFilterOptionsDlg", self, sender, eventObject);
+    if (gOrigPOIFilterOptionsDlgEvent)
+        gOrigPOIFilterOptionsDlgEvent(self, sender, eventObject);
+}
+
+static void *nvHookPOIFilterFactory(void *self) {
+    void *result = gOrigPOIFilterFactory ? gOrigPOIFilterFactory(self) : NULL;
+    uintptr_t vtable = 0;
+    if (result && nvReadableRange(result, sizeof(vtable)))
+        memcpy(&vtable, result, sizeof(vtable));
+    const char *kind = "unknown";
+    if (vtable == (uintptr_t)(gImageSlide + 0x101084398)) kind = "MultiTypePOIFilter";
+    else if (vtable == (uintptr_t)(gImageSlide + 0x1010843f8)) kind = "SingleTypePOIFilter";
+    nvAppendEvent("POIFilterFactory self=%p result=%p vtable=%p kind=%s",
+        self, result, (void *)vtable, kind);
+    return result;
+}
+
+static void nvInstallHooks(void) {
+    if (gHooksInstalled || !gImageVerified || !gImageSlide) return;
+    gHooksInstalled = YES;
+    MSHookFunction((void *)(gImageSlide + 0x10025675c),
+        (void *)nvHookMarketMenuListener, (void **)&gOrigMarketMenuListener);
+    MSHookFunction((void *)(gImageSlide + 0x10008a918),
+        (void *)nvHookFindNearestMenuExecutor, (void **)&gOrigFindNearestMenuExecutor);
+    MSHookFunction((void *)(gImageSlide + 0x1002a2028),
+        (void *)nvHookPOIFilterDlgEvent, (void **)&gOrigPOIFilterDlgEvent);
+    MSHookFunction((void *)(gImageSlide + 0x1002a1180),
+        (void *)nvHookPOIFilterOptionsDlgEvent, (void **)&gOrigPOIFilterOptionsDlgEvent);
+    MSHookFunction((void *)(gImageSlide + 0x10008d700),
+        (void *)nvHookPOIFilterFactory, (void **)&gOrigPOIFilterFactory);
+    nvAppendEvent("Hooks installed for 9.10.1715.0; diagnostic only, no event changes");
 }
 
 static BOOL nvWriteAll(int fd, const void *bytes, size_t length) {
@@ -147,6 +252,10 @@ static void nvDumpMetadata(void) {
         nvWriteStatus(documents, @"ERROR: Navitel executable UUID does not match 9.10.1715.0 expected build");
         return;
     }
+    gImageSlide = slide;
+    gImageVerified = YES;
+    NSString *eventPath = [documents stringByAppendingPathComponent:@"MyNavitelProbe-events.log"];
+    strlcpy(gEventLogPath, eventPath.fileSystemRepresentation, sizeof(gEventLogPath));
 
     const struct load_command *command =
         (const struct load_command *)((const uint8_t *)mh + sizeof(struct mach_header_64));
@@ -247,11 +356,14 @@ static void MyNavitelProbeInit(void) {
         NSString *version = [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
         if (![version isEqualToString:@"9.10.1715"]) return;
 
-        // Read-only probe: no UI hooks, touch hooks, GPS hooks, swizzling,
-        // event injection, network access, or changes to Navitel state.
+        // Diagnostic-only hooks: log native menu/dialog event IDs and filter
+        // factory results. They always call the original handlers unchanged.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
             dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                @autoreleasepool { nvDumpMetadata(); }
+                @autoreleasepool {
+                    nvDumpMetadata();
+                    nvInstallHooks();
+                }
             });
     }
 }
