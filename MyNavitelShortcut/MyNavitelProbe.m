@@ -19,6 +19,7 @@ typedef struct {
     uint32_t version;
     uint32_t sectionCount;
     uint8_t imageUUID[16];
+    int64_t imageSlide;
 } NVProbeHeader;
 
 typedef struct {
@@ -163,6 +164,34 @@ static void nvDumpMetadata(void) {
                     memcpy(segName, segment->segname, 16);
                     memcpy(secName, sections[s].sectname, 16);
                     uint64_t size = sections[s].size;
+
+                    // Export only two narrowly scoped __data windows around
+                    // the My Navitel callback/class vtable candidates found
+                    // in the verified 9.10.1715 __TEXT disassembly. Do not
+                    // export the full writable __data section.
+                    if (strcmp(segName, "__DATA") == 0 && strcmp(secName, "__data") == 0) {
+                        const uint64_t targets[] = {0x101180388ULL, 0x1011808c8ULL};
+                        const char *names[] = {"__data_cb_vtable", "__data_mkt_vtbl"};
+                        for (size_t k = 0; k < 2; ++k) {
+                            const uint64_t sliceSize = 0x200;
+                            const uint64_t sliceStart = targets[k] - 0x20;
+                            if (sliceStart < sections[s].addr ||
+                                sliceStart + sliceSize > sections[s].addr + sections[s].size ||
+                                count >= 64 || total + sliceSize > 4ULL * 1024ULL * 1024ULL)
+                                continue;
+                            const uint8_t *slice = (const uint8_t *)(uintptr_t)
+                                ((intptr_t)sliceStart + slide);
+                            if (!nvReadableRange(slice, (size_t)sliceSize)) continue;
+                            NVProbeRecord *record = &records[count++];
+                            memcpy(record->header.segment, "__DATA", 6);
+                            memcpy(record->header.section, names[k], strlen(names[k]));
+                            record->header.vmaddr = sliceStart;
+                            record->header.size = sliceSize;
+                            record->mapped = slice;
+                            total += sliceSize;
+                        }
+                    }
+
                     if (!nvWantedSection(segName, secName) || !size ||
                         size > 1024ULL * 1024ULL || count >= 64 ||
                         total + size > 4ULL * 1024ULL * 1024ULL)
@@ -201,7 +230,7 @@ static void nvDumpMetadata(void) {
         return;
     }
 
-    NVProbeHeader header = {{'N','V','M','Y','N','A','V','1'}, 1, count, {0}};
+    NVProbeHeader header = {{'N','V','M','Y','N','A','V','1'}, 2, count, {0}, (int64_t)slide};
     memcpy(header.imageUUID, uuid, sizeof(uuid));
     BOOL ok = nvWriteAll(fd, &header, sizeof(header));
     for (uint32_t i = 0; ok && i < count; ++i) {
