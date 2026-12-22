@@ -15,7 +15,7 @@ No new buttons. No changes to Find, Route, Settings, or original submenu actions
 The first package is deliberately diagnostic-only. It:
 - loads only in `su.navitel.app` version `9.10.1715`;
 - verifies the main executable UUID;
-- exports selected read-only Objective-C/C++ metadata sections;
+- exports read-only Objective-C metadata plus initialized data, C++ RTTI, and string sections;
 - writes `MyNavitelProbe-metadata.bin` and `MyNavitelProbe.log` to Navitel's Documents directory;
 - does not hook UI actions, synthesize taps, change GPS, or modify application state.
 
