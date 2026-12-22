@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "NavitelFix.mm"
+      - "NavitelFix.m"
       - "NavitelFix.plist"
       - "Makefile"
       - "control"
@@ -41,7 +41,7 @@ jobs:
           deb="${files[0]}"
           dpkg-deb -I "$deb"
           test "$(dpkg-deb -f "$deb" Package)" = "com.mfxsmax.navitelfix"
-          test "$(dpkg-deb -f "$deb" Version)" = "1.0.5"
+          test "$(dpkg-deb -f "$deb" Version)" = "0.6.0"
           test "$(dpkg-deb -f "$deb" Architecture)" = "iphoneos-arm64e"
           mkdir verify
           dpkg-deb -x "$deb" verify
@@ -56,7 +56,7 @@ jobs:
       - name: Upload verified DEB
         uses: actions/upload-artifact@v4
         with:
-          name: NavitelFix-RootHide-1.0.5
+          name: NavitelFix-RootHide-0.6.0-5s
           path: |
             packages/*.deb
             packages/SHA256SUMS.txt

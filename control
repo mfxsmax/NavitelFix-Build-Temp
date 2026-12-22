@@ -1,8 +1,8 @@
 Package: com.mfxsmax.navitelfix
-Name: NavitelFix - Menu Recovery
-Version: 1.0.5
+Name: NavitelFix - Menu Compatibility
+Version: 0.6.0
 Architecture: iphoneos-arm64e
-Description: Restore original Navitel menus and retain touch, GPS, coordinate paste and keyboard compatibility.
+Description: Tap-only scalar or point-snapshot compatibility, synchronous drag and guarded GPS loop for Navitel Navigator 9.10.1715 on RootHide iOS 16, with local diagnostics.
 Maintainer: NavitelFix
 Author: NavitelFix
 Section: Tweaks
