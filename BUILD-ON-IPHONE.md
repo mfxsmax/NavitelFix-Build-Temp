@@ -1,19 +1,11 @@
-# Build and diagnostic export on iPhone
+# Install and test NavitelFix 1.0.3
 
-## Install the diagnostic package
+1. Confirm the GitHub Actions workflow for 1.0.3 succeeded and the artifact is present.
+2. In Sileo, upgrade `com.mfxsmax.navitelfix` to 1.0.3.
+3. Back up the current `Navitel.ns2` resource archive in Filza.
+4. Replace it with `NavitelFix-Skin-2x3.ns2` (rename the patched file to `Navitel.ns2` if the app expects that exact filename).
+5. Force-close Navitel and relaunch it.
+6. Open the main menu. Confirm six equal tiles appear in two columns and three rows, with Current location and Cursor in the first row.
+7. Tap Current location and Cursor separately. Each should open the nearby results directly with All types, without the category-selection screen.
 
-1. Install `NavitelFix-RootHide-1.0.2` through Sileo. It updates the same package identifier (`com.mfxsmax.navitelfix`) used by 1.0.1.
-2. Force-close Navitel, then launch Navitel Navigator 9.10.1715.
-3. Wait at least 5 seconds after the map opens.
-4. In Filza, open the Navitel app's Documents directory.
-5. Export only `NavitelFix-navitel-metadata.bin` and attach it to the project conversation.
-
-The package also creates `NavitelFix-navitel-text.bin`, but that file has already been received and analyzed; do not send it again.
-
-## Data scope
-
-The metadata file contains selected static read-only sections used for C++ class metadata, vtables, and Objective-C metadata. The exporter explicitly excludes mutable `__data`, `__bss`, and runtime application state.
-
-## Build validation
-
-Do not install a package unless the GitHub Actions run succeeds and the artifact is present. Latest verified run: https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50993313761
+If the six tiles appear but either new tile does not navigate correctly, report which tile failed and attach the current `NavitelFix.log` from the app's Documents folder. Do not remove the original four tiles or restore the old touch fixes.
