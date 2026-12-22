@@ -1,8 +1,8 @@
 Package: com.mfxsmax.navitelfix
-Name: NavitelFix - Menu Compatibility
-Version: 1.0.2
+Name: NavitelFix - Main Menu Shortcuts
+Version: 1.0.3
 Architecture: iphoneos-arm64e
-Description: Capture decrypted Navitel __TEXT and selected read-only metadata sections for native menu-action analysis; preserve existing coordinate paste, touch, drag, GPS, and keyboard compatibility for Navitel Navigator 9.10.1715 on RootHide iOS 16.
+Description: Add native Current location and Cursor shortcuts to Navitel Navigator 9.10.1715 main menu while preserving touch, scrolling, GPS, coordinate paste, and keyboard compatibility on RootHide iOS 16.
 Maintainer: NavitelFix
 Author: NavitelFix
 Section: Tweaks
