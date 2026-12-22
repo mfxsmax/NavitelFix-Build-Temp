@@ -229,7 +229,7 @@ static BOOL methodInApp(Method m) {
 
 static void refreshStatus(void) {
     if (statusLabel)
-        statusLabel.text = [NSString stringWithFormat:@"NavitelFix 1.0.4 | Touch:%@ GPS:%@\nKeyboard:%@\nKeyTarget:%@\nLast:%@",
+        statusLabel.text = [NSString stringWithFormat:@"NavitelFix 1.0.5 | Touch:%@ GPS:%@\nKeyboard:%@\nKeyTarget:%@\nLast:%@",
             touchStatus, hasGPSHook ? @"OK" : @"SKIP", keyboardStatus, keyInputStatus, lastPath];
 }
 static void reportPath(NSString *path) {
@@ -633,264 +633,6 @@ static void hookGPSRunLoop(void) {
     }
     hasGPSHook = YES;
     trace("GPS run-loop hook installed for exact worker callsite");
-}
-
-
-
-// Main-menu shortcuts. The original menu builder is verified for Navitel
-// 9.10.1715 (UUID checked by verifyNavitelImage). We add items through the
-// same native menu-list vtable method used by the four stock tiles.
-typedef void (*NVMenuAddItemFn)(void *, void *, void *, void *, void *, uint32_t, uintptr_t);
-typedef void (*NVFullScreenMenuCtorFn)(void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void (*NVMainMenuBuilderFn)(void *, void *, void *, void *, void *, void *, void *, void *);
-
-static NVMenuAddItemFn originalMenuAddItem;
-static NVFullScreenMenuCtorFn originalFullScreenMenuCtor;
-static NVMainMenuBuilderFn originalMainMenuBuilder;
-typedef BOOL (*NVFindNearestDialogHelperFn)(void *, void *, BOOL);
-static NVFindNearestDialogHelperFn originalFindNearestDialogHelper;
-static _Thread_local BOOL insideMainMenuBuilder;
-static BOOL mainMenuOpen;
-static void *mainMenuListObject;
-static void **mainMenuOriginalVtable;
-static void **mainMenuVtableCopy;
-static BOOL mainMenuShortcutsAdded;
-static _Atomic bool mainMenuHooksInstalled;
-
-static uintptr_t navRuntimeAddress(uintptr_t preferredAddress) {
-    if (!navImageBase || preferredAddress < 0x100000000ULL) return 0;
-    return navImageBase + (preferredAddress - 0x100000000ULL);
-}
-
-static void menuAddItemHook(void *self, void *label, void *iconNormal,
-                            void *iconPressed, void *iconExtra,
-                            uint32_t itemID, uintptr_t extra) {
-    NVMenuAddItemFn original = originalMenuAddItem;
-    if (!original) return;
-    if (self == mainMenuListObject && insideMainMenuBuilder && !mainMenuShortcutsAdded) {
-        mainMenuShortcutsAdded = YES;
-        auto addFirstRow = [&]() -> bool {
-            uintptr_t currentIcon = navRuntimeAddress(0x101219e28ULL);       // sm_find_nearest.png
-            uintptr_t currentPressed = navRuntimeAddress(0x101219e68ULL);    // sm_find_nearest_p.png
-            uintptr_t cursorIcon = navRuntimeAddress(0x10121b4e8ULL);        // sm_near_cursor.png
-            uintptr_t cursorPressed = navRuntimeAddress(0x10121b528ULL);    // sm_near_cursor_p.png
-
-            if (!readableRange((const void *)currentIcon, 0x20) ||
-                !readableRange((const void *)currentPressed, 0x20) ||
-                !readableRange((const void *)cursorIcon, 0x20) ||
-                !readableRange((const void *)cursorPressed, 0x20)) {
-                trace("main menu shortcuts: icon resource pointers are not readable");
-                return false;
-            }
-
-            std::wstring currentLabel = L"Current location";
-            std::wstring cursorLabel = L"Cursor";
-            // These are the original FindNearestMenuExecutor command IDs:
-            // 0x103e = Current location, 0x1043 = Cursor.
-            original(self, &currentLabel, (void *)currentIcon, (void *)currentPressed,
-                     (void *)currentIcon, 0x103e, 0);
-            original(self, &cursorLabel, (void *)cursorIcon, (void *)cursorPressed,
-                     (void *)cursorIcon, 0x1043, 0);
-            trace("main menu shortcuts: inserted Current location and Cursor before stock tiles");
-            return true;
-        };
-        mainMenuShortcutsAdded = addFirstRow();
-    }
-    original(self, label, iconNormal, iconPressed, iconExtra, itemID, extra);
-}
-
-static void patchMainMenuList(void *dialog) {
-    if (!dialog || !readableRange((const uint8_t *)dialog + 0x150, sizeof(void *))) {
-        trace("main menu shortcuts: dialog/list field unreadable");
-        return;
-    }
-    void *listObject = NULL;
-    memcpy(&listObject, (const uint8_t *)dialog + 0x150, sizeof(listObject));
-    if (!listObject || !readableRange(listObject, sizeof(void *))) {
-        trace("main menu shortcuts: native menu-list object unavailable");
-        return;
-    }
-    void **vtable = NULL;
-    memcpy(&vtable, listObject, sizeof(vtable));
-    const size_t vtableBytes = 0x400;
-    if (!vtable || !readableRange(vtable, vtableBytes)) {
-        trace("main menu shortcuts: menu-list vtable unreadable");
-        return;
-    }
-    const size_t addSlot = 0x148 / sizeof(void *);
-    void *addFunction = vtable[addSlot];
-    Dl_info info = {0};
-    if (!addFunction || !dladdr(addFunction, &info) ||
-        (uintptr_t)info.dli_fbase != navImageBase) {
-        trace("main menu shortcuts: unexpected native add-item method");
-        return;
-    }
-
-    void **copy = (void **)malloc(vtableBytes);
-    if (!copy) {
-        trace("main menu shortcuts: vtable copy allocation failed");
-        return;
-    }
-    memcpy(copy, vtable, vtableBytes);
-    originalMenuAddItem = (NVMenuAddItemFn)addFunction;
-    mainMenuOriginalVtable = vtable;
-    mainMenuVtableCopy = copy;
-    mainMenuListObject = listObject;
-    mainMenuShortcutsAdded = NO;
-    copy[addSlot] = (void *)&menuAddItemHook;
-    memcpy(listObject, &copy, sizeof(copy));
-    trace("main menu shortcuts: patched menu-list add method list=%p vtable=%p add=%p",
-          listObject, vtable, addFunction);
-}
-
-static void fullScreenMenuCtorHook(void *self, void *a1, void *a2, void *a3,
-                                   void *a4, void *a5, void *a6, void *a7) {
-    if (originalFullScreenMenuCtor)
-        originalFullScreenMenuCtor(self, a1, a2, a3, a4, a5, a6, a7);
-    if (insideMainMenuBuilder) {
-        mainMenuOpen = YES;
-        if (!mainMenuListObject) patchMainMenuList(self);
-    } else {
-        // The original Find submenu is another FullScreenMenuDlg. Once it is
-        // opened, its Current location/Cursor entries retain their old flow.
-        mainMenuOpen = NO;
-    }
-}
-
-static void restoreMainMenuListVtable(void) {
-    if (mainMenuListObject && mainMenuOriginalVtable &&
-        readableRange(mainMenuListObject, sizeof(void *))) {
-        void **current = NULL;
-        memcpy(&current, mainMenuListObject, sizeof(current));
-        if (current == mainMenuVtableCopy)
-            memcpy(mainMenuListObject, &mainMenuOriginalVtable, sizeof(mainMenuOriginalVtable));
-    }
-    free(mainMenuVtableCopy);
-    mainMenuVtableCopy = NULL;
-    mainMenuOriginalVtable = NULL;
-    mainMenuListObject = NULL;
-    originalMenuAddItem = NULL;
-    mainMenuShortcutsAdded = NO;
-}
-
-static void mainMenuBuilderHook(void *self, void *a1, void *a2, void *a3,
-                                void *a4, void *a5, void *a6, void *a7) {
-    if (!originalMainMenuBuilder) return;
-    restoreMainMenuListVtable();
-    mainMenuOpen = NO;
-    insideMainMenuBuilder = YES;
-    originalMainMenuBuilder(self, a1, a2, a3, a4, a5, a6, a7);
-    insideMainMenuBuilder = NO;
-    if (!mainMenuShortcutsAdded) {
-        mainMenuOpen = NO;
-        trace("main menu shortcuts: no shortcut rows added");
-    }
-    restoreMainMenuListVtable();
-}
-
-
-
-// The original Current location/Cursor actions first create a category picker.
-// For the two main-menu shortcuts only, build that same native request object,
-// select its first (All types) category entry, and invoke the original result
-// action directly. The regular Find submenu keeps its original category picker.
-static BOOL findNearestDialogHelperHook(void *self, void *parent, BOOL isCursor) {
-    if (!mainMenuOpen || !originalFindNearestDialogHelper)
-        return originalFindNearestDialogHelper
-            ? originalFindNearestDialogHelper(self, parent, isCursor) : NO;
-
-    mainMenuOpen = NO; // consume the main-menu-only direct-search state
-    uint8_t dialogStorage[0x1b0] __attribute__((aligned(16))) = {0};
-    void *dialog = dialogStorage;
-
-    typedef void (*NVCtorFn)(void *, BOOL);
-    typedef void (*NVSetParentFn)(void *, void *);
-    typedef void (*NVDirectResultFn)(void *, void *);
-    typedef void (*NVDtorFn)(void *);
-
-    NVCtorFn ctor = (NVCtorFn)navRuntimeAddress(0x10008b53cULL);
-    NVSetParentFn setParent = (NVSetParentFn)navRuntimeAddress(0x1002f00fcULL);
-    NVDirectResultFn openResults = (NVDirectResultFn)navRuntimeAddress(0x10008b8a0ULL);
-    NVDtorFn dtor = (NVDtorFn)navRuntimeAddress(0x1002f01d4ULL);
-
-    if (!ctor || !setParent || !openResults || !dtor) {
-        trace("direct All types: native helper address unavailable; falling back");
-        return originalFindNearestDialogHelper(self, parent, isCursor);
-    }
-
-    ctor(dialog, isCursor);
-    setParent(dialog, parent);
-
-    void *list = NULL;
-    if (readableRange((const uint8_t *)dialog + 0x170, sizeof(void *)))
-        memcpy(&list, (const uint8_t *)dialog + 0x170, sizeof(list));
-
-    void *indexArray = NULL;
-    void *itemArray = NULL;
-    if (list && readableRange((const uint8_t *)list + 0x490, sizeof(void *)) &&
-        readableRange((const uint8_t *)list + 0x4d0, sizeof(void *))) {
-        memcpy(&indexArray, (const uint8_t *)list + 0x490, sizeof(indexArray));
-        memcpy(&itemArray, (const uint8_t *)list + 0x4d0, sizeof(itemArray));
-    }
-
-    void *entry = NULL;
-    uint64_t itemIndex = UINT64_MAX;
-    if (indexArray && readableRange(indexArray, sizeof(void *))) {
-        memcpy(&entry, indexArray, sizeof(entry)); // category row zero = All types
-        if (entry && readableRange((const uint8_t *)entry + 8, sizeof(itemIndex)))
-            memcpy(&itemIndex, (const uint8_t *)entry + 8, sizeof(itemIndex));
-    }
-
-    void *item = NULL;
-    if (itemArray && itemIndex != UINT64_MAX && itemIndex < 0x10000) {
-        const uint8_t *itemSlot = (const uint8_t *)itemArray + itemIndex * 16 + 8;
-        if (readableRange(itemSlot, sizeof(item)))
-            memcpy(&item, itemSlot, sizeof(item));
-    }
-
-    if (item && readableRange(item, 0x10)) {
-        trace("direct All types: opening native results (cursor=%d, item=%p)",
-              (int)isCursor, item);
-        openResults(dialog, item);
-        dtor(dialog);
-        return YES;
-    }
-
-    trace("direct All types: category row lookup failed; restoring original picker");
-    dtor(dialog);
-    return originalFindNearestDialogHelper(self, parent, isCursor);
-}
-
-static void installMainMenuHooks(void) {
-    if (atomic_exchange_explicit(&mainMenuHooksInstalled, true, memory_order_relaxed)) return;
-    if (!navImageBase) {
-        trace("main menu shortcuts: Navitel image base unavailable");
-        return;
-    }
-    void *ctor = (void *)navRuntimeAddress(0x10008dbb0ULL);
-    void *builder = (void *)navRuntimeAddress(0x1002ab804ULL);
-    Dl_info info = {0};
-    if (!ctor || !builder ||
-        !dladdr(ctor, &info) || (uintptr_t)info.dli_fbase != navImageBase ||
-        !dladdr(builder, &info) || (uintptr_t)info.dli_fbase != navImageBase) {
-        trace("main menu shortcuts: native entry-point verification failed");
-        return;
-    }
-    MSHookFunction(ctor, (void *)&fullScreenMenuCtorHook,
-                   (void **)&originalFullScreenMenuCtor);
-    MSHookFunction(builder, (void *)&mainMenuBuilderHook,
-                   (void **)&originalMainMenuBuilder);
-    void *nearestHelper = (void *)navRuntimeAddress(0x10008b484ULL);
-    if (nearestHelper && dladdr(nearestHelper, &info) &&
-        (uintptr_t)info.dli_fbase == navImageBase) {
-        MSHookFunction(nearestHelper, (void *)&findNearestDialogHelperHook,
-                       (void **)&originalFindNearestDialogHelper);
-    }
-    if (originalFullScreenMenuCtor && originalMainMenuBuilder &&
-        originalFindNearestDialogHelper)
-        trace("main menu shortcuts: menu builder, dialog constructor, and direct All types hooks installed");
-    else
-        trace("main menu shortcuts: hook installation incomplete");
 }
 
 
@@ -1506,7 +1248,7 @@ __attribute__((constructor)) static void NavitelFixInit(void) {
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
         if (![version isEqualToString:@"9.10.1715"]) return;
         openLocalLog();
-        trace("NavitelFix 1.0.4 loaded; native main-menu shortcut injection enabled");
+        trace("NavitelFix 1.0.5 loaded; original menu restored");
         dispatch_async(dispatch_get_main_queue(), ^{
             atomic_store_explicit(&mainThreadPort, (uintptr_t)mach_thread_self(), memory_order_relaxed);
             atomic_store_explicit(&lastMainNS, monotonicNS(), memory_order_relaxed);
@@ -1531,7 +1273,7 @@ __attribute__((constructor)) static void NavitelFixInit(void) {
             hookTouchCompletion();
             hookAppTouchMethods();
             hookGPSRunLoop();
-            installMainMenuHooks();
+            trace("recovery: native menu unchanged");
             hookRender();
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ inspectInputRuntime(); });
             startCoordinatePasteMonitor();
