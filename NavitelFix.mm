@@ -52,8 +52,6 @@ static BOOL shownLoadBadge;
 static NSString *keyboardStatus = @"WAIT";
 static NSString *keyInputStatus = @"CHECKING";
 static BOOL didProbeKeyInput;
-static _Atomic bool didDumpExecutable;
-static _Atomic bool didDumpMetadata;
 static char nativeKeyboardOverrideKey;
 static _Thread_local unsigned int deferredCompletionDepth;
 static uintptr_t navImageBase;
