@@ -2,28 +2,26 @@
 
 ## Required behavior
 
-1. Expand the main menu to six equal tiles in a 2-column × 3-row grid.
-2. Put `Current location` and `Cursor` in the first row.
-3. `Current location` searches around the live GPS position.
-4. `Cursor` searches around the current map cursor.
-5. Both shortcuts must open the complete nearby-places results directly with `All types` selected; skip the category-selection screen.
-6. Keep the existing submenu actions and buttons intact.
-7. Preserve the existing touch/tap/drag, scrolling, GPS, coordinate-paste, and keyboard fixes.
+1. Six equal tiles in a 2-column × 3-row grid.
+2. First row: **Current location** and **Cursor**.
+3. Current location searches around live GPS position.
+4. Cursor searches around the current map cursor.
+5. Both open the complete nearby-places result list using **All types**, bypassing the category-selection screen.
+6. Preserve existing submenu actions and touch, scrolling, GPS, coordinate-paste, and keyboard behavior.
 
-## Existing native identifiers found
+## Native identifiers found in the runtime `__TEXT` dump
 
-- `FindNearestMenuExecutor`
-- `InstrFindNearest`
-- `InstrFindNearestCursor`
-- Resource icons: `sm_find_nearest` and `sm_near_cursor`
-- Skin layout keys: `MainMenuItemsColumnsCount` and `MainMenuItemsRowsCount`
+- C++ RTTI: `FindNearestMenuExecutor`.
+- Script instruction RTTI: `InstrFindNearest` and `InstrFindNearestCursor`.
+- Related UI strings: `Near current position`, `Near cursor`, `Select the search area`, `Current location`, and `Cursor`.
+- The existing search-area choice builders are referenced by code around image-relative offsets `0x89f78`–`0x8a138`.
 
 ## Reverse-engineering gate
 
-The app-store executable in the supplied IPA is still FairPlay encrypted (`cryptid=1`). Static disassembly of that file does not reveal the original native handler bodies. The exact handler addresses and calling conventions have not yet been verified.
+The uploaded runtime dump is the complete mapped/decrypted `__TEXT` segment, but it omits `__DATA` where relocated C++ type metadata and vtable pointers are stored. The exact handler entry points and calling conventions therefore cannot yet be proven from this file alone.
 
-NavitelFix 1.0.1 therefore captures the mapped/decrypted `__TEXT` segment at runtime into `Documents/NavitelFix-navitel-text.bin`. That dump is required before wiring the shortcuts to native handlers. Do not guess function offsets or replace the original handlers with speculative calls.
+Version 1.0.2 adds `NavitelFix-navitel-metadata.bin`, containing selected read-only metadata sections (`__const` and Objective-C metadata sections) while excluding mutable `__data`, `__bss`, and runtime state.
 
 ## Status
 
-The 1.0.1 diagnostic package builds and passes package validation. The two shortcut buttons are not yet implemented.
+The 1.0.1 diagnostic build is verified. The 1.0.2 metadata diagnostic is being built. The two requested main-menu shortcuts are not yet implemented; do not guess function offsets or call conventions.
