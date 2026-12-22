@@ -1566,11 +1566,14 @@ static void dumpNavitelMetadata(void) {
             trace("metadata dump: open failed errno=%d", errno);
             return;
         }
-        NavitelMetadataDumpHeader dumpHeader = {{'N','V','M','E','T','A','1','\0'}, 1, selectedCount};
+        NavitelMetadataDumpHeader dumpHeader = {};
+        memcpy(dumpHeader.magic, "NVMETA1", 7);
+        dumpHeader.version = 1;
+        dumpHeader.sectionCount = selectedCount;
         BOOL ok = writeBytesFully(fd, &dumpHeader, sizeof(dumpHeader));
         for (uint32_t j = 0; ok && j < selectedCount; ++j) {
             const struct section_64 *section = selected[j].section;
-            NavitelMetadataSectionHeader sectionHeader = {0};
+            NavitelMetadataSectionHeader sectionHeader = {};
             strncpy(sectionHeader.segment, selected[j].segmentName, sizeof(sectionHeader.segment)-1);
             strncpy(sectionHeader.section, section->sectname, sizeof(sectionHeader.section)-1);
             sectionHeader.vmaddr = (uint64_t)((intptr_t)section->addr + slide);
