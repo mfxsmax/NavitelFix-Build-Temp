@@ -671,7 +671,6 @@ static void menuAddItemHook(void *self, void *label, void *iconNormal,
     if (self != mainMenuListObject || itemID != 0x1027 || mainMenuShortcutsAdded)
         return;
 
-    mainMenuShortcutsAdded = YES;
     uintptr_t currentIcon = navRuntimeAddress(0x101219e28ULL);       // sm_find_nearest.png
     uintptr_t currentPressed = navRuntimeAddress(0x101219e68ULL);    // sm_find_nearest_p.png
     uintptr_t cursorIcon = navRuntimeAddress(0x10121b4e8ULL);        // sm_near_cursor.png
@@ -685,19 +684,16 @@ static void menuAddItemHook(void *self, void *label, void *iconNormal,
         return;
     }
 
-    try {
-        std::wstring currentLabel = L"Current location";
-        std::wstring cursorLabel = L"Cursor";
-        // These are the original FindNearestMenuExecutor command IDs:
-        // 0x103e = Current location, 0x1043 = Cursor.
-        original(self, &currentLabel, (void *)currentIcon, (void *)currentPressed,
-                 (void *)currentIcon, 0x103e, 0);
-        original(self, &cursorLabel, (void *)cursorIcon, (void *)cursorPressed,
-                 (void *)cursorIcon, 0x1043, 0);
-        trace("main menu shortcuts: appended Current location (0x103e) and Cursor (0x1043)");
-    } catch (...) {
-        trace("main menu shortcuts: C++ string construction failed");
-    }
+    std::wstring currentLabel = L"Current location";
+    std::wstring cursorLabel = L"Cursor";
+    // These are the original FindNearestMenuExecutor command IDs:
+    // 0x103e = Current location, 0x1043 = Cursor.
+    original(self, &currentLabel, (void *)currentIcon, (void *)currentPressed,
+             (void *)currentIcon, 0x103e, 0);
+    original(self, &cursorLabel, (void *)cursorIcon, (void *)cursorPressed,
+             (void *)cursorIcon, 0x1043, 0);
+    mainMenuShortcutsAdded = YES;
+    trace("main menu shortcuts: appended Current location (0x103e) and Cursor (0x1043)");
 }
 
 static void patchMainMenuList(void *dialog) {
