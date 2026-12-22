@@ -1,0 +1,62 @@
+name: Build MyNavitel Shortcut Probe
+on:
+  push:
+    branches: [mynavitel-shortcut-probe]
+    paths:
+      - "MyNavitelShortcut/**"
+      - ".github/workflows/mynavitel-probe.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install RootHide Theos and iOS SDK
+        uses: iossxx/theos-action@v1
+        with:
+          theos-src: "https://github.com/roothide/theos"
+          theos-sdks: "https://github.com/theos/sdks"
+          theos-sdks-branch: "master"
+          orion: "false"
+
+      - name: Build independent RootHide package
+        working-directory: MyNavitelShortcut
+        run: |
+          set -euxo pipefail
+          make clean package THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1
+
+      - name: Validate package identity and payload
+        working-directory: MyNavitelShortcut
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(packages/*.deb)
+          test "${#files[@]}" -eq 1
+          deb="${files[0]}"
+          test "$(dpkg-deb -f "$deb" Package)" = "com.mfxsmax.navitel.mynavitelprobe"
+          test "$(dpkg-deb -f "$deb" Version)" = "0.1.0"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "iphoneos-arm64e"
+          mkdir -p verify
+          dpkg-deb -x "$deb" verify
+          dylib="$(find verify -name MyNavitelProbe.dylib -print -quit)"
+          test -n "$dylib"
+          test -s "$dylib"
+          file "$dylib" | tee packages/dylib-file.txt
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+          sha256sum "$deb" | tee packages/SHA256SUMS.txt
+
+      - name: Upload probe package
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyNavitel-Shortcut-Probe-0.1.0
+          path: |
+            MyNavitelShortcut/packages/*.deb
+            MyNavitelShortcut/packages/SHA256SUMS.txt
+            MyNavitelShortcut/packages/dylib-file.txt
+          if-no-files-found: error
+          retention-days: 14
