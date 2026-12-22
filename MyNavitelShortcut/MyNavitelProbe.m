@@ -93,7 +93,7 @@ static void nvAppendEvent(const char *format, ...) {
     if (n < 0) return;
     size_t length = (size_t)prefix + (size_t)n;
     if (length >= sizeof(line) - 1) length = sizeof(line) - 2;
-    line[length++] = '\\n';
+    line[length++] = '\n';
     int fd = open(gEventLogPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     if (fd < 0) return;
     (void)write(fd, line, length);
