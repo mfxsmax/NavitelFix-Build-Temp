@@ -29,6 +29,7 @@ static NVMenuEventFn gOrigMarketMenuListener = NULL;
 static NVMenuEventFn gOrigFindNearestMenuExecutor = NULL;
 static NVDialogEventFn gOrigPOIFilterDlgEvent = NULL;
 static NVDialogEventFn gOrigPOIFilterOptionsDlgEvent = NULL;
+static NVDialogEventFn gOrigFindNearestDlgEvent = NULL;
 static NVConstructor3Fn gOrigMarketMenuCtor = NULL;
 static NVConstructor3Fn gOrigFindNearestDlgCtor = NULL;
 static NVConstructor2Fn gOrigFindPOIDlgCtor = NULL;
@@ -134,6 +135,14 @@ static void nvHookPOIFilterOptionsDlgEvent(void *self, void *sender, void *event
         gOrigPOIFilterOptionsDlgEvent(self, sender, eventObject);
 }
 
+// FindNearestDlg handles the final nearby-result/filter selection interaction.
+// Log its native event type and item index without changing the original action.
+static void nvHookFindNearestDlgEvent(void *self, void *sender, void *eventObject) {
+    nvLogDialogEvent("FindNearestDlg", self, sender, eventObject);
+    if (gOrigFindNearestDlgEvent)
+        gOrigFindNearestDlgEvent(self, sender, eventObject);
+}
+
 static void *nvHookPOIFilterFactory(void *self) {
     void *result = gOrigPOIFilterFactory ? gOrigPOIFilterFactory(self) : NULL;
     uintptr_t vtable = 0;
@@ -191,6 +200,8 @@ static void nvInstallHooks(void) {
         (void *)nvHookPOIFilterDlgEvent, (void **)&gOrigPOIFilterDlgEvent);
     MSHookFunction((void *)(gImageSlide + 0x1002a1180),
         (void *)nvHookPOIFilterOptionsDlgEvent, (void **)&gOrigPOIFilterOptionsDlgEvent);
+    MSHookFunction((void *)(gImageSlide + 0x10008bfdc),
+        (void *)nvHookFindNearestDlgEvent, (void **)&gOrigFindNearestDlgEvent);
     MSHookFunction((void *)(gImageSlide + 0x10008d700),
         (void *)nvHookPOIFilterFactory, (void **)&gOrigPOIFilterFactory);
     nvAppendEvent("Hooks installed for 9.10.1715.0; constructors, event IDs, and filter type logged; original behavior preserved");
