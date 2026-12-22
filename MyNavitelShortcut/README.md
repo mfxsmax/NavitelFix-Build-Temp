@@ -12,7 +12,7 @@ No new buttons. No changes to Find, Route, Settings, or original submenu actions
 
 ## Current stage: passive native-event diagnostic probe
 
-The diagnostic package:
+The diagnostic package also captures initialized BSS/common data and logs the constructors for My Navitel, Nearest Places, Current location, and POI filter dialogs.\n\nThe diagnostic package:
 - loads only in `su.navitel.app` version `9.10.1715`;
 - verifies the main executable UUID;
 - exports read-only Objective-C metadata plus initialized data, C++ RTTI, and string sections;
