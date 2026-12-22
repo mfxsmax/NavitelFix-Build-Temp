@@ -1,20 +1,17 @@
 # Build status — 2026-12-22
 
 - Repository: `mfxsmax/NavitelFix-Build-Temp`
-- Workflow run: [#1 — Build NavitelFix RootHide DEB](https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50990792240)
-- Result: **success**
-- Artifact: [NavitelFix-RootHide-1.0.1](https://github.com/mfxsmax/NavitelFix-Build-Temp/actions/runs/50990792240/artifacts/17519011596)
-- DEB: `com.mfxsmax.navitelfix_1.0.1_iphoneos-arm64e.deb`
-- Package: `com.mfxsmax.navitelfix`
-- Version: `1.0.1`
-- Architecture: `iphoneos-arm64e`
-- Embedded tweak: Mach-O arm64 dylib
-- DEB SHA-256: `775b5d7be59a39ba7a070ddf10cd9e4c989e3e4cfcc113db03847597995ca35a`
+- Latest diagnostic version: `1.0.2`
+- The 1.0.1 baseline build succeeded and its DEB was package-validated.
+- Version 1.0.2 adds a privacy-scoped export of selected read-only metadata sections from the loaded Navitel executable.
 
-## Scope
+## Analysis completed from the uploaded runtime `__TEXT` dump
 
-This is the diagnostic baseline only. It retains the existing compatibility hooks and adds runtime extraction of the decrypted Navitel `__TEXT` segment. It does not yet contain the requested Current location and Cursor main-menu shortcuts.
+- Confirmed ARM64 Mach-O executable; size 17,186,816 bytes.
+- Located C++ RTTI names including `FindNearestMenuExecutor`, `InstrFindNearest`, and `InstrFindNearestCursor`.
+- Located the existing UI strings `Current location`, `Cursor`, `Near current position`, and `Near cursor`.
+- Located code paths that construct the existing search-area choices and nearest-search labels.
 
 ## Remaining dependency
 
-The runtime dump `NavitelFix-navitel-text.bin` must be produced by launching Navitel with the diagnostic package installed and then exported from the app's Documents folder. The dump is not present in the current conversation files. Once it is available, the native handler addresses/calling conventions can be verified, the six-tile menu patch can be implemented, and a final DEB can be built and checked.
+Install the 1.0.2 diagnostic package, launch Navitel, then export `NavitelFix-navitel-metadata.bin` from the app's Documents folder. The file contains selected static read-only metadata sections only; mutable application data and BSS are excluded. Use it to resolve C++ vtables/class metadata to exact handler addresses and calling conventions before implementing the shortcuts.
