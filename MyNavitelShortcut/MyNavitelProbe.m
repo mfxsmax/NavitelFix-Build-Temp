@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <substrate.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <limits.h>
 #include <sys/time.h>
 #import <mach/mach.h>
