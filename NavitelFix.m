@@ -51,6 +51,7 @@ static NSString *keyboardStatus = @"WAIT";
 static NSString *keyInputStatus = @"CHECKING";
 static BOOL didProbeKeyInput;
 static _Atomic bool didDumpExecutable;
+static _Atomic bool didDumpMetadata;
 static char nativeKeyboardOverrideKey;
 static _Thread_local unsigned int deferredCompletionDepth;
 static uintptr_t navImageBase;
@@ -1298,6 +1299,145 @@ static void dumpDecryptedMainText(void) {
     trace("menu dump: Navitel executable image not found");
 }
 
+
+typedef struct __attribute__((packed)) {
+    char magic[8];
+    uint32_t version;
+    uint32_t sectionCount;
+} NavitelMetadataDumpHeader;
+
+typedef struct __attribute__((packed)) {
+    char segment[16];
+    char section[16];
+    uint64_t vmaddr;
+    uint64_t size;
+} NavitelMetadataSectionHeader;
+
+static BOOL writeBytesFully(int fd, const void *buffer, size_t length) {
+    const uint8_t *bytes = (const uint8_t *)buffer;
+    size_t done = 0;
+    while (done < length) {
+        ssize_t n = write(fd, bytes + done, length - done);
+        if (n <= 0) return NO;
+        done += (size_t)n;
+    }
+    return YES;
+}
+
+static BOOL metadataSectionAllowed(const char *name) {
+    static const char *const allowed[] = {
+        "__const", "__cfstring", "__objc_classlist", "__objc_nlclslist",
+        "__objc_catlist", "__objc_nlcatlist", "__objc_protolist",
+        "__objc_imageinfo", "__objc_const", "__objc_selrefs",
+        "__objc_protorefs", "__objc_classrefs", "__objc_superrefs",
+        "__objc_ivar", "__objc_data"
+    };
+    for (size_t i = 0; i < sizeof(allowed)/sizeof(allowed[0]); ++i)
+        if (strncmp(name, allowed[i], 16) == 0) return YES;
+    return NO;
+}
+
+// Export only static read-only metadata sections. Mutable __data/__bss and
+// runtime application state are intentionally excluded from this diagnostic.
+static void dumpNavitelMetadata(void) {
+    if (atomic_exchange_explicit(&didDumpMetadata, true, memory_order_relaxed)) return;
+    uint32_t imageCount = _dyld_image_count();
+    for (uint32_t i = 0; i < imageCount; ++i) {
+        const char *imageName = _dyld_get_image_name(i);
+        if (!imageName || !strstr(imageName, "/navitel.app/navitel")) continue;
+        const struct mach_header *header = _dyld_get_image_header(i);
+        if (!header || header->magic != MH_MAGIC_64) {
+            trace("metadata dump: main image is not a 64-bit Mach-O");
+            return;
+        }
+        const struct mach_header_64 *mh = (const struct mach_header_64 *)header;
+        intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+        struct {
+            const struct section_64 *section;
+            const char *segmentName;
+        } selected[128];
+        uint32_t selectedCount = 0;
+        const struct load_command *command =
+            (const struct load_command *)((const uint8_t *)mh + sizeof(struct mach_header_64));
+        for (uint32_t c = 0; c < mh->ncmds; ++c) {
+            if (command->cmd == LC_SEGMENT_64) {
+                const struct segment_command_64 *segment =
+                    (const struct segment_command_64 *)command;
+                if (strncmp(segment->segname, "__DATA", 16) == 0 ||
+                    strncmp(segment->segname, "__DATA_CONST", 16) == 0) {
+                    const struct section_64 *section =
+                        (const struct section_64 *)((const uint8_t *)segment + sizeof(*segment));
+                    for (uint32_t j = 0; j < segment->nsects; ++j) {
+                        if (selectedCount >= sizeof(selected)/sizeof(selected[0])) break;
+                        if (!metadataSectionAllowed(section[j].sectname) ||
+                            !section[j].size || section[j].size > 2ULL*1024ULL*1024ULL)
+                            continue;
+                        uintptr_t address = (uintptr_t)((intptr_t)section[j].addr + slide);
+                        if (!readableRange((const void *)address, (size_t)section[j].size)) {
+                            trace("metadata dump: skip unreadable %s,%s",
+                                  segment->segname, section[j].sectname);
+                            continue;
+                        }
+                        selected[selectedCount].section = &section[j];
+                        selected[selectedCount].segmentName = segment->segname;
+                        ++selectedCount;
+                    }
+                }
+            }
+            command = (const struct load_command *)((const uint8_t *)command + command->cmdsize);
+        }
+        NSString *documents = NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        if (!documents.length) {
+            trace("metadata dump: Documents path unavailable");
+            return;
+        }
+        NSString *path = [documents stringByAppendingPathComponent:
+                          @"NavitelFix-navitel-metadata.bin"];
+        int fd = open(path.fileSystemRepresentation,
+                      O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd < 0) {
+            trace("metadata dump: open failed errno=%d", errno);
+            return;
+        }
+        NavitelMetadataDumpHeader dumpHeader = {{'N','V','M','E','T','A','1','\0'}, 1, selectedCount};
+        BOOL ok = writeBytesFully(fd, &dumpHeader, sizeof(dumpHeader));
+        for (uint32_t j = 0; ok && j < selectedCount; ++j) {
+            const struct section_64 *section = selected[j].section;
+            NavitelMetadataSectionHeader sectionHeader = {0};
+            strncpy(sectionHeader.segment, selected[j].segmentName, sizeof(sectionHeader.segment)-1);
+            strncpy(sectionHeader.section, section->sectname, sizeof(sectionHeader.section)-1);
+            sectionHeader.vmaddr = (uint64_t)((intptr_t)section->addr + slide);
+            sectionHeader.size = section->size;
+            ok = writeBytesFully(fd, &sectionHeader, sizeof(sectionHeader));
+            uintptr_t address = (uintptr_t)sectionHeader.vmaddr;
+            uint64_t remaining = section->size;
+            while (ok && remaining) {
+                size_t chunk = (size_t)MIN(65536ULL, remaining);
+                if (!readableRange((const void *)address, chunk) ||
+                    !writeBytesFully(fd, (const void *)address, chunk)) {
+                    ok = NO;
+                    trace("metadata dump: write failed section=%s offset=%llu errno=%d",
+                          section->sectname,
+                          (unsigned long long)(section->size - remaining), errno);
+                    break;
+                }
+                address += chunk;
+                remaining -= chunk;
+            }
+            if (ok) trace("metadata dump: wrote %s,%s bytes=%llu",
+                          selected[j].segmentName, section->sectname,
+                          (unsigned long long)section->size);
+        }
+        (void)fsync(fd);
+        close(fd);
+        trace("metadata dump: %s sections=%u image=%s",
+              ok ? "complete" : "partial", selectedCount, imageName);
+        return;
+    }
+    trace("metadata dump: Navitel executable image not found");
+}
+
 static void openLocalLog(void) {
     NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     if (!documents.length) return;
@@ -1316,7 +1456,7 @@ __attribute__((constructor)) static void NavitelFixInit(void) {
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
         if (![version isEqualToString:@"9.10.1715"]) return;
         openLocalLog();
-        trace("NavitelFix 1.0.1 loaded; decrypted __TEXT diagnostic dump enabled");
+        trace("NavitelFix 1.0.2 loaded; decrypted __TEXT and read-only metadata diagnostics enabled");
         dispatch_async(dispatch_get_main_queue(), ^{
             atomic_store_explicit(&mainThreadPort, (uintptr_t)mach_thread_self(), memory_order_relaxed);
             atomic_store_explicit(&lastMainNS, monotonicNS(), memory_order_relaxed);
@@ -1350,7 +1490,7 @@ __attribute__((constructor)) static void NavitelFixInit(void) {
             // Copy its already mapped/decrypted __TEXT from memory off the main queue.
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                @autoreleasepool { dumpDecryptedMainText(); }
+                @autoreleasepool { dumpDecryptedMainText(); dumpNavitelMetadata(); }
             });
             showLoadBadge(0);
         });
